@@ -37,7 +37,7 @@ SUMMARY_TOOL = {
 }
 
 # (user_id, week) -> summary.
-# shortcut: in memory, lost on restart. Fine for one process; use a table if this ever runs on more.
+# TODO: in memory, so it's lost on restart. Same problem as the login counter in auth.py.
 summary_cache: dict[tuple[int, str], dict] = {}
 
 

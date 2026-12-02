@@ -23,12 +23,12 @@ Per block (MAPE):
 
 ## Notes
 
-- Prophet wins overall, and almost all of the gap comes from one block (late September into October). In the other
-  two blocks the models are level.
-- The seasonal-naive baseline copies the same week from last year. This shop's revenue grows year over year, so last
-  year's week is too low every time. Prophet fits a trend and doesn't have that problem.
-- Both models are about 44% off in the last block, which covers the run-up to the holidays. Weekly revenue there
-  swings between about $3k and $11k depending on how the live shows went, and neither model knows the show schedule.
-- A 27% error is too large to plan purchases on. The forecast is shown with its range for that reason, and the range
-  is the part worth reading.
-- These numbers are from synthetic data. They show the method works, not how well it would do on a real shop.
+Prophet wins overall, but almost all of the gap is the middle block (late September into October). In the other two blocks the two models are level.
+
+The baseline loses that block because it copies the same week from last year, and this shop's revenue grows year over year, so last year's week is always too low. Prophet fits a trend and doesn't have that problem.
+
+The last block is the run-up to the holidays and both models are about 44% off there. Weekly revenue swings between roughly $3k and $11k depending on how the live shows went, and neither model knows when the shows are.
+
+I wouldn't plan purchases off a 27% error. That's why the app draws the range around the forecast, and the range is the bit worth looking at.
+
+All of this is synthetic data. It shows the method works. It doesn't show how it would do on a real shop.

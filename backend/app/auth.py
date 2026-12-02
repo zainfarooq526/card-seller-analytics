@@ -17,9 +17,9 @@ hasher = PasswordHasher()
 
 MAX_FAILED_LOGINS = 5
 LOCKOUT_SECONDS = 15 * 60
-# email -> timestamps of recent failed logins.
-# shortcut: in memory, so it resets on restart and isn't shared between workers. Move to the DB or Redis
-# when there is more than one process.
+# email -> timestamps of recent failed logins
+# TODO: this is in memory, so it resets on restart and each worker has its own copy.
+# Needs to go in the DB (or Redis) before running more than one process.
 failed_logins: dict[str, list[float]] = {}
 
 
