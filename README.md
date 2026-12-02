@@ -2,32 +2,58 @@
 
 [![CI](https://github.com/zainfarooq526/card-seller-analytics/actions/workflows/ci.yml/badge.svg)](https://github.com/zainfarooq526/card-seller-analytics/actions/workflows/ci.yml)
 
-A web app for trading card sellers: upload an orders CSV and get revenue, fees, profit, top items and an 8-week revenue forecast.
+I sell trading cards on Whatnot, mostly on live shows. The seller dashboard tells me what sold. It doesn't tell me what I kept after fees and shipping, or which cards made money once you count what I paid for them. So I built this: upload an orders CSV, get the real numbers.
 
-**Stack:** React · TypeScript · Vite · TanStack Query · Recharts · Python · FastAPI · SQLAlchemy · Alembic · PostgreSQL · Prophet · Claude API · Docker · GitHub Actions
-
-**Live demo (read-only, synthetic data):** https://zainfarooq526.github.io/card-seller-analytics/
+**Try it:** https://zainfarooq526.github.io/card-seller-analytics/ (read-only, fake data)
 
 ![Dashboard](docs/dashboard.png)
 
-## Why I built this
+React + TypeScript on the front, FastAPI + PostgreSQL on the back. Prophet for the forecast.
 
-I sell trading cards on Whatnot, mostly through live shows. The seller dashboard shows what sold. I wanted to see what I kept after fees and shipping, which cards made money once I count what I paid for them, and a rough idea of the next couple of months. This app answers those three questions from an orders export.
+## Before you read any numbers
 
-## The data in this repo is synthetic
+Everything in this repo runs on **made-up data**. `sample_data/sample_orders.csv` is 10,000 fake orders from `scripts/make_sample.py`. I based the card names, price ranges and the "most sales happen on show nights" pattern on my own shop, but no order, buyer or dollar figure is real. My actual export stays on my laptop and git ignores it.
 
-`sample_data/sample_orders.csv` holds 10,000 made-up orders from `scripts/make_sample.py`. The card names, price ranges, fee rates and the show-night pattern are modelled on how my own shop sells. No order, buyer or dollar amount in it is real, and every number in this README and in `docs/` comes from that file. My real export stays on my machine and is ignored by git.
+That matters most for the forecast section. Keep reading.
 
-## What it does
+## What you can do in it
 
-- **Accounts.** Email and password, argon2 hashes, a signed httpOnly session cookie, a CSRF token on every request that changes data, and a lockout after 5 failed logins. Every query is filtered by the logged-in user.
-- **CSV import.** Upload, see the first 20 rows, match your columns to the app's fields (it guesses from the header names), import. Rows with a bad date, a negative price or a missing title are listed and can be downloaded. Good rows still go in. Importing the same file twice adds nothing.
-- **Dashboard.** Gross sales, fees, shipping, net revenue, profit, number of sales and average price for a date range. Weekly revenue, revenue by category, top 10 items by profit, and sales by price band.
-- **Inventory.** Every item with units sold and revenue. Cost basis and category can be edited. A category you correct stays corrected on later imports.
-- **Forecast.** Net revenue for the next 8 weeks with an 80% range, drawn on the weekly chart.
-- **Two small AI features.** A listing writer (title of at most 80 characters and a description, from the item and recent prices of similar cards) and a three-bullet summary of the last 4 weeks. Both fall back to template text when there is no API key, which is what the demo shows.
+**Import.** Upload a CSV, look at the first 20 rows, match your columns to the app's fields. It guesses from the header names, so for most files you just click import. Rows with a bad date, a negative price or no title get listed with the reason, and you can download them. The good rows still go in. Upload the same file again and nothing is added.
 
-## Architecture
+**Dashboard.** Gross, fees, shipping, net, profit, number of sales, average price, for whatever date range you pick. Weekly revenue chart, revenue by category, top 10 items by profit, sales by price band.
+
+**Inventory.** Every card with units sold and revenue. You can set what you paid for it and fix its category. If you correct a category it stays corrected when you import more sales of that card.
+
+**Forecast.** Next 8 weeks of net revenue, drawn on the weekly chart with a range around it.
+
+There are also two small AI features: one drafts a listing title and description for a card, one writes three bullets about your last 4 weeks. Both use the Claude API if you set a key and plain template text if you don't. The demo shows the template version.
+
+You need an account to use it (email and password). Every query is filtered by the logged-in user.
+
+## Run it
+
+Docker is the short way:
+
+```bash
+docker compose up --build
+docker compose exec api python /scripts/seed.py
+```
+
+Then http://localhost:8080. Log in as `demo@example.com` / `demo-password` to look around (that account is read-only), or register and upload `sample_data/sample_orders.csv` yourself.
+
+Without Docker you need Python 3.12, Node 22 and a Postgres database:
+
+```bash
+cp .env.example backend/.env          # point DATABASE_URL at your database
+python3.12 -m venv .venv && source .venv/bin/activate
+make install
+make dev                              # API on :8000, app on http://localhost:5173
+make seed                             # optional, creates the demo account
+```
+
+No API key needed for anything.
+
+## How it's put together
 
 ```mermaid
 flowchart LR
@@ -38,84 +64,69 @@ flowchart LR
     S[scripts/export_demo.py] -- saved API responses --> G[GitHub Pages demo]
 ```
 
-Tables: `users`, `imports`, `items` (one per user and title, holds category, grade and cost basis) and `sales` (one per order line, with a hash of the source row). Indexes on `sales (user_id, sold_at)` and `items (user_id, category)`, which are the two things every dashboard query filters or groups on.
+Four tables: `users`, `imports`, `items` and `sales`. An item is one card title per user and holds the category, grade and cost. A sale is one order line.
 
-## Run it locally
+### The dashboard is SQL
 
-With Docker:
+The KPIs are a single `SELECT` with a handful of `SUM`s. The weekly chart is `GROUP BY date_trunc('week', sold_at)`. Python formats the result and that's it. On 10,000 sales the dashboard endpoint takes 34 ms ([docs/perf.md](docs/perf.md)).
 
-```bash
-docker compose up --build
-docker compose exec api python /scripts/seed.py
-```
+One thing that caught me: `date_trunc('week', ...)` uses the database session's time zone, so the same sale could land in a different week depending on where Postgres thinks it is. The connection pins the time zone to UTC now.
 
-Open http://localhost:8080 and log in as `demo@example.com` / `demo-password` (read-only), or register your own account and upload `sample_data/sample_orders.csv`.
+### Profit only counts cards with a known cost
 
-Without Docker you need Python 3.12, Node 22 and a PostgreSQL database:
+Cost is nullable. In SQL, anything minus `NULL` is `NULL`, and `SUM` skips nulls, so sales of cards with no cost drop out of the profit total without any special handling. The alternative is treating unknown cost as zero, which makes profit look better than it is. The profit card says how many sales the number covers ("from 2,424 of 4,484 sales with a known cost").
 
-```bash
-cp .env.example backend/.env          # set DATABASE_URL to your database
-python3.12 -m venv .venv && source .venv/bin/activate
-make install
-make dev                              # API on :8000, app on http://localhost:5173
-make seed                             # optional: demo account with the sample data
-```
+### Importing twice is safe because the database says so
 
-No API key is needed for any of it.
+Each row gets hashed (only the columns you mapped) and `sales` has a unique constraint on `(user_id, row_hash)`. The insert is `ON CONFLICT DO NOTHING`. I could have checked for duplicates in Python first, but two uploads at once would both pass the check.
+
+### Login
+
+Passwords are hashed with argon2. The session is a signed, httpOnly cookie. Anything that changes data needs a CSRF token in a header. Five wrong passwords locks that email for 15 minutes. The lockout counter lives in process memory, which is fine for one process and wrong for two.
+
+### The demo has no backend
+
+The GitHub Pages demo is the real frontend reading JSON files that `scripts/export_demo.py` saved from the real API. I did it that way because free backend hosts go to sleep or expire, and a dead demo link is worse than a limited one. The price is that you can't import or edit anything there.
+
+## The forecast, honestly
+
+I didn't want to show a forecast without knowing whether it's any good, so `scripts/backtest.py` holds out the last 12 weeks, forecasts them in three 4-week blocks (each from a model that has only seen earlier weeks), and compares Prophet with a dumb baseline: same week last year.
+
+| Model | MAPE | MAE |
+|---|---|---|
+| Seasonal naive | 37.1% | $1,904 |
+| Prophet | 27.1% | $1,370 |
+
+Prophet wins, so the app uses it. But look closer and nearly all of that gap comes from one of the three blocks. In the other two they're level, and in the last block (the run-up to the holidays) both are about 44% off. Weekly revenue there swings between roughly $3k and $11k depending on how the shows went, and neither model knows the show schedule.
+
+27% is too far off to decide how much inventory to buy. I show the range for that reason. And all of this is on synthetic data, so it tells you the method works, not how it would do on a real shop. [docs/forecast-backtest.md](docs/forecast-backtest.md) has the full numbers.
+
+## What happens to buyer data
+
+It's never stored. The import reads only the columns you match to one of seven fields (title, date, price, quantity, fee, shipping, cost), and none of the seven is a buyer. There's a test that checks no table has a buyer, username or address column.
+
+The weekly summary sends Claude category totals for two 4-week periods and nothing else. No card titles, nothing about buyers. A test inspects the outgoing message. The listing writer sends one card title with its category, set and grade, plus up to 10 recent prices.
 
 ## Tests
 
 ```bash
-make test                             # backend + frontend
-cd frontend && npx playwright test    # end to end, needs the API running
+make test                             # backend and frontend
+cd frontend && npx playwright test    # needs the API running
 ```
 
-| | Count | What they cover |
-|---|---|---|
-| Backend (pytest, against PostgreSQL) | 43 | auth, CSRF, lockout, user isolation, import validation and idempotency, one test per KPI, forecast, AI features with a fake client |
-| Frontend (Vitest + Testing Library) | 6 | the column-mapping step and the KPI cards |
-| End to end (Playwright) | 1 | register, import the sample file, check the dashboard total, log out |
+- 43 backend tests against a real Postgres: auth, CSRF, the lockout, import validation, the dedupe, forecast maths, the AI features with a fake client. Line coverage is 94% ([docs/coverage.txt](docs/coverage.txt)).
+- One test per KPI. They run on a six-row fixture and I worked out the expected values by hand. The table is at the top of `backend/tests/test_dashboard.py` if you want to check my arithmetic.
+- A test that logs in as a second user and confirms they see none of the first user's data on any endpoint, and get a 404 trying to edit the first user's item.
+- 6 frontend tests (Vitest) for the column-mapping step and the KPI cards.
+- 1 Playwright test: register, import the sample file, check the total on the dashboard, log out. This one found a real bug, where logging out cleared the cache but left you looking at the dashboard.
 
-Backend line coverage is 94% ([docs/coverage.txt](docs/coverage.txt)). The KPI tests run against a six-row fixture whose expected values were worked out by hand; the table is at the top of `backend/tests/test_dashboard.py`.
+CI runs all of it on every push, with ruff, eslint and `tsc --noEmit`.
 
-CI runs all three on every push, plus ruff, eslint and `tsc --noEmit`.
+## What's missing
 
-## Measured numbers
+- It has never seen my real sales. First thing to do is import a full year and see if the forecast error holds up.
+- The forecast should know which days have shows. That's most of what it gets wrong.
+- The price-band chart shows sales, not sell-through, because I only have sales data and not listings.
+- The login counter and the summary cache are in memory. Both need to move before this runs on more than one worker.
 
-All on the synthetic sample.
-
-| What | Result | Source |
-|---|---|---|
-| Dashboard API, 10,000 sales | 34 ms median | [docs/perf.md](docs/perf.md) |
-| Forecast, Prophet | 27.1% MAPE | [docs/forecast-backtest.md](docs/forecast-backtest.md) |
-| Forecast, seasonal-naive baseline | 37.1% MAPE | same |
-| Import of 10,000 rows | about 1.5 s | printed by `scripts/seed.py` |
-
-The backtest holds out the last 12 weeks and forecasts them in three 4-week blocks, each from a model that has only seen the weeks before. Prophet beat the baseline, so it is the default. A 27% error is still large, and the backtest notes say why.
-
-## Privacy
-
-- Buyer columns are never stored. The import only reads the columns you match to one of seven fields (title, date, price, quantity, fee, shipping, cost). There is no field for a buyer, and a test checks that no table has a buyer or address column.
-- The weekly summary sends Claude totals per category for two 4-week periods. No item titles, nothing about buyers. A test checks the outgoing message.
-- The listing writer sends one item title, its category, set and grade, and up to 10 recent prices.
-- The public demo is a static build that reads saved API responses for the synthetic account. It has no database behind it.
-
-## Design decisions
-
-- **Aggregation is done in SQL.** The KPIs are one `SELECT` with `SUM`s, the weekly chart is a `GROUP BY date_trunc('week', sold_at)`. Python only formats the result. That keeps the dashboard at tens of milliseconds on 10,000 rows and would stay fast well past that.
-- **Profit skips sales with no cost basis instead of treating the cost as zero.** Cost basis is nullable, and in SQL anything minus `NULL` is `NULL`, which `SUM` ignores. Counting unknown costs as zero would overstate profit, so the card says how many sales the number is based on.
-- **Idempotent import through a unique constraint.** Each row is hashed (mapped columns only) and `sales` has a unique `(user_id, row_hash)`. The insert uses `ON CONFLICT DO NOTHING`, so the database enforces it, not a check in Python that two uploads could race past.
-- **Multi-tenancy is a `user_id` filter on every query,** with a test that logs in as a second user and checks every endpoint returns nothing and that editing the first user's item is a 404.
-- **A baseline before a model.** Prophet's error means little alone. Next to "same week last year" it means something, and if Prophet had lost, the app would show the baseline.
-- **The demo is saved API output, not a hosted backend.** Free hosts sleep or expire, and I didn't want a dead link on my resume. The cost is that the demo can't import or edit.
-
-## What I'd do next
-
-- Run it on a full year of my real sales and see whether the forecast error holds up.
-- Tell the forecast which days have live shows. That is most of what it currently gets wrong.
-- Move the login counter and the summary cache out of process memory so it can run on more than one worker.
-- Track listings, not only sales, so the price-band chart can show sell-through rate.
-
-## License
-
-MIT
+MIT license.
