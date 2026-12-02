@@ -1,0 +1,16 @@
+Name                Stmts   Miss  Cover
+---------------------------------------
+app/__init__.py         0      0   100%
+app/ai.py              88      6    93%
+app/auth.py            70      0   100%
+app/categories.py      16      0   100%
+app/config.py          13      0   100%
+app/dashboard.py       45      0   100%
+app/db.py              53      0   100%
+app/forecast.py        64     14    78%
+app/imports.py        129      8    94%
+app/items.py           37      0   100%
+app/main.py            12      1    92%
+---------------------------------------
+TOTAL                 527     29    94%
+43 passed in 4.32s
